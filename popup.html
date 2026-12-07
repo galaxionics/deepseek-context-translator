@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DeepSeek 划词翻译</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="brand">
+        <img src="icons/icon48.png" alt="Logo" class="logo" />
+        <div>
+          <h1 class="title">DeepSeek 划词翻译</h1>
+          <p class="subtitle">精准语境 · 流式释义</p>
+        </div>
+      </div>
+      <label class="switch" title="全局启用/暂停">
+        <input type="checkbox" id="enabledToggle" />
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <section class="card row-between" id="siteRow">
+      <div class="site-info">
+        <span class="label">在当前网站禁用</span>
+        <span class="domain" id="currentDomain">检测中...</span>
+      </div>
+      <label class="switch" title="在此域名下禁用划词翻译">
+        <input type="checkbox" id="siteDisableToggle" />
+        <span class="slider"></span>
+      </label>
+    </section>
+
+    <section class="card">
+      <div class="label-row">
+        <span class="label">触发方式</span>
+      </div>
+      <div class="segmented" role="radiogroup" aria-label="触发方式">
+        <button type="button" class="seg-btn active" data-mode="direct" id="modeDirect">
+          划词即译
+        </button>
+        <button type="button" class="seg-btn" data-mode="icon" id="modeIcon">
+          先出图标
+        </button>
+      </div>
+    </section>
+
+    <section class="card">
+      <label class="label" for="apiKeyInput">DeepSeek API Key</label>
+      <div class="input-group">
+        <input
+          type="password"
+          id="apiKeyInput"
+          placeholder="sk-..."
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button type="button" class="icon-btn" id="toggleKeyBtn" title="显示/隐藏 Key">
+          显示
+        </button>
+      </div>
+
+      <details class="advanced" id="advancedDetails">
+        <summary>高级设置（接口地址 / 模型）</summary>
+        <div class="advanced-body">
+          <div class="field">
+            <label class="sub-label" for="baseUrlInput">API Base URL</label>
+            <input
+              type="url"
+              id="baseUrlInput"
+              placeholder="https://api.deepseek.com"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          <div class="field">
+            <label class="sub-label" for="modelInput">模型名称</label>
+            <input
+              type="text"
+              id="modelInput"
+              placeholder="deepseek-chat"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <span class="hint">默认 deepseek-chat，也可填 deepseek-reasoner</span>
+          </div>
+        </div>
+      </details>
+
+      <div class="actions">
+        <button type="button" class="btn btn-primary" id="saveBtn">保存配置</button>
+        <button type="button" class="btn btn-secondary" id="testBtn">测试连接</button>
+      </div>
+      <p class="status" id="statusMsg" aria-live="polite"></p>
+    </section>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
