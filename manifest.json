@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "DeepSeek 划词翻译",
-  "version": "1.0.0",
-  "description": "极简高性能划词翻译扩展：自动提取上下文语境，调用 DeepSeek API 实时流式输出精准释义。",
+  "version": "1.1.0",
+  "description": "极简高性能 AI 翻译扩展：支持网页语境划词翻译、弹窗快捷查词（中英双向）、全局快捷键与右键菜单，实时流式输出精准释义。",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -19,8 +19,18 @@
   },
   "permissions": [
     "storage",
-    "activeTab"
+    "activeTab",
+    "contextMenus"
   ],
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+T",
+        "mac": "Alt+T"
+      },
+      "description": "打开 DeepSeek 快捷翻译弹窗"
+    }
+  },
   "host_permissions": [
     "https://api.deepseek.com/*"
   ],

@@ -13,87 +13,182 @@
         <img src="icons/icon48.png" alt="Logo" class="logo" />
         <div>
           <h1 class="title">DeepSeek 划词翻译</h1>
-          <p class="subtitle">精准语境 · 流式释义</p>
+          <p class="subtitle">语境划词 · 快捷互译</p>
         </div>
       </div>
-      <label class="switch" title="全局启用/暂停">
+      <label class="switch" title="全局启用/暂停划词翻译">
         <input type="checkbox" id="enabledToggle" />
         <span class="slider"></span>
       </label>
     </header>
 
-    <section class="card row-between" id="siteRow">
-      <div class="site-info">
-        <span class="label">在当前网站禁用</span>
-        <span class="domain" id="currentDomain">检测中...</span>
-      </div>
-      <label class="switch" title="在此域名下禁用划词翻译">
-        <input type="checkbox" id="siteDisableToggle" />
-        <span class="slider"></span>
-      </label>
-    </section>
+    <nav class="tabs" role="tablist" aria-label="功能切换">
+      <button
+        type="button"
+        class="tab-btn active"
+        role="tab"
+        id="tabTranslate"
+        aria-selected="true"
+        aria-controls="panelTranslate"
+      >
+        翻译
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        role="tab"
+        id="tabSettings"
+        aria-selected="false"
+        aria-controls="panelSettings"
+      >
+        设置
+      </button>
+    </nav>
 
-    <section class="card">
-      <div class="label-row">
-        <span class="label">触发方式</span>
+    <main id="panelTranslate" class="tab-panel" role="tabpanel" aria-labelledby="tabTranslate">
+      <div class="notice hidden" id="apiKeyNotice" role="alert">
+        <span class="notice-text">尚未配置 API Key，无法发起翻译</span>
+        <button type="button" class="notice-btn" id="goSettingsBtn">去设置</button>
       </div>
-      <div class="segmented" role="radiogroup" aria-label="触发方式">
-        <button type="button" class="seg-btn active" data-mode="direct" id="modeDirect">
-          划词即译
-        </button>
-        <button type="button" class="seg-btn" data-mode="icon" id="modeIcon">
-          先出图标
-        </button>
-      </div>
-    </section>
 
-    <section class="card">
-      <label class="label" for="apiKeyInput">DeepSeek API Key</label>
-      <div class="input-group">
-        <input
-          type="password"
-          id="apiKeyInput"
-          placeholder="sk-..."
+      <section class="card input-card">
+        <textarea
+          id="manualInput"
+          rows="3"
+          maxlength="2000"
+          placeholder="输入单词、短语或句子（Enter 翻译，Shift+Enter 换行）"
           autocomplete="off"
           spellcheck="false"
-        />
-        <button type="button" class="icon-btn" id="toggleKeyBtn" title="显示/隐藏 Key">
-          显示
-        </button>
-      </div>
-
-      <details class="advanced" id="advancedDetails">
-        <summary>高级设置（接口地址 / 模型）</summary>
-        <div class="advanced-body">
-          <div class="field">
-            <label class="sub-label" for="baseUrlInput">API Base URL</label>
-            <input
-              type="url"
-              id="baseUrlInput"
-              placeholder="https://api.deepseek.com"
-              autocomplete="off"
-              spellcheck="false"
-            />
-          </div>
-          <div class="field">
-            <label class="sub-label" for="modelInput">模型名称</label>
-            <input
-              type="text"
-              id="modelInput"
-              placeholder="deepseek-chat"
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <span class="hint">默认 deepseek-chat，也可填 deepseek-reasoner</span>
+        ></textarea>
+        <div class="input-toolbar">
+          <span class="dir-badge" id="dirBadge">自动互译 · 外 ↔ 中</span>
+          <div class="toolbar-actions">
+            <button type="button" class="text-btn hidden" id="clearInputBtn">清空</button>
+            <button type="button" class="btn btn-primary btn-sm" id="translateBtn">翻译</button>
           </div>
         </div>
-      </details>
+      </section>
 
-      <div class="actions">
-        <button type="button" class="btn btn-primary" id="saveBtn">保存配置</button>
-        <button type="button" class="btn btn-secondary" id="testBtn">测试连接</button>
-      </div>
-      <p class="status" id="statusMsg" aria-live="polite"></p>
+      <section class="card result-card hidden" id="resultCard" aria-live="polite">
+        <div class="result-header">
+          <div class="result-title-wrap">
+            <span class="ds-dot" id="resultDot"></span>
+            <span class="result-label" id="resultLabel">译文</span>
+          </div>
+          <div class="result-actions">
+            <button type="button" class="mini-btn hidden" id="speakResultBtn" title="朗读">朗读</button>
+            <button type="button" class="mini-btn hidden" id="retranslateBtn" title="重新翻译">重译</button>
+            <button type="button" class="mini-btn hidden" id="copyResultBtn" title="复制译文">复制</button>
+          </div>
+        </div>
+        <div class="result-body" id="resultBody"></div>
+      </section>
+
+      <section class="card history-card" id="historySection">
+        <div class="history-header">
+          <span class="label history-title">最近查询</span>
+          <button type="button" class="text-btn hidden" id="clearHistoryBtn">清空</button>
+        </div>
+        <div class="history-empty" id="historyEmpty">暂无查询记录，输入内容按 Enter 即可查询</div>
+        <ul class="history-list hidden" id="historyList"></ul>
+      </section>
+    </main>
+
+    <section id="panelSettings" class="tab-panel hidden" role="tabpanel" aria-labelledby="tabSettings">
+      <section class="card">
+        <div class="row-between" id="siteRow">
+          <div class="site-info">
+            <span class="label">在当前网站禁用</span>
+            <span class="domain" id="currentDomain">检测中...</span>
+          </div>
+          <label class="switch" title="在此域名下禁用划词翻译">
+            <input type="checkbox" id="siteDisableToggle" />
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="disabled-domains-wrap">
+          <div class="disabled-domains-header">
+            <span class="sub-label">已禁用网站</span>
+            <button type="button" class="text-btn hidden" id="clearDomainsBtn">全部清空</button>
+          </div>
+          <div class="domains-empty" id="domainsEmpty">暂无已禁用网站</div>
+          <div class="domain-chips hidden" id="disabledDomainsList"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="label-row">
+          <span class="label">触发方式</span>
+        </div>
+        <div class="segmented" role="radiogroup" aria-label="触发方式">
+          <button type="button" class="seg-btn active" data-mode="direct" id="modeDirect">
+            划词即译
+          </button>
+          <button type="button" class="seg-btn" data-mode="icon" id="modeIcon">
+            先出图标
+          </button>
+        </div>
+      </section>
+
+      <section class="card">
+        <label class="label" for="apiKeyInput">DeepSeek API Key</label>
+        <div class="input-group">
+          <input
+            type="password"
+            id="apiKeyInput"
+            placeholder="sk-..."
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button type="button" class="icon-btn" id="toggleKeyBtn" title="显示/隐藏 Key">
+            显示
+          </button>
+        </div>
+
+        <details class="advanced" id="advancedDetails">
+          <summary>高级设置（接口地址 / 模型）</summary>
+          <div class="advanced-body">
+            <div class="field">
+              <label class="sub-label" for="baseUrlInput">API Base URL</label>
+              <input
+                type="url"
+                id="baseUrlInput"
+                placeholder="https://api.deepseek.com"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </div>
+            <div class="field">
+              <label class="sub-label" for="modelInput">模型名称</label>
+              <input
+                type="text"
+                id="modelInput"
+                placeholder="deepseek-chat"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <span class="hint">默认 deepseek-chat，也可填 deepseek-reasoner</span>
+            </div>
+          </div>
+        </details>
+
+        <div class="actions">
+          <button type="button" class="btn btn-primary" id="saveBtn">保存配置</button>
+          <button type="button" class="btn btn-secondary" id="testBtn">测试连接</button>
+        </div>
+        <p class="status" id="statusMsg" aria-live="polite"></p>
+      </section>
+
+      <section class="card shortcut-card">
+        <div class="row-between">
+          <div class="shortcut-info">
+            <span class="label">全局快捷键</span>
+            <span class="hint shortcut-hint">随时按 <kbd>Alt+T</kbd> 唤起快捷翻译弹窗</span>
+          </div>
+          <button type="button" class="text-btn accent-link" id="openShortcutsBtn">自定义</button>
+        </div>
+      </section>
     </section>
   </div>
   <script src="popup.js"></script>

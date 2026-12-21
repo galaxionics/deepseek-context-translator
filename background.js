@@ -17,7 +17,109 @@ function buildCompletionsUrl(baseUrl) {
   return parsed.toString();
 }
 
-function buildMessages(text, context, mode) {
+const CONTEXT_MENU_ID = "ds-translate-selection";
+
+function isChineseDominant(text) {
+  const hasKana = /[\u3040-\u30ff]/.test(text);
+  const hasHangul = /[\uac00-\ud7af]/.test(text);
+  const cjkCount = (text.match(/[\u4e00-\u9fff]/g) || []).length;
+  if (cjkCount > 0 && !hasKana && !hasHangul) {
+    const foreignWords = (text.match(/[A-Za-z\u00C0-\u024F\u0400-\u04FF]+/g) || []).length;
+    if (foreignWords === 0 || cjkCount >= foreignWords) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function buildMessages(text, context, mode, source = "selection") {
+  const zhToEn = isChineseDominant(text);
+
+  if (source === "manual") {
+    if (mode === "word") {
+      if (zhToEn) {
+        const systemPrompt = [
+          "你是一个精准的汉英双向词典助手。用户输入了一个中文词语或短语，请给出最自然地道的英文表达。",
+          "请严格按以下极简格式回答，不要输出任何开场白、Markdown 标题或多余客套：",
+          "第 1 行：最地道的英文表达（可附 1~2 个常见近义表达，用逗号分隔）",
+          "第 2 行：例句：{1 句自然地道的英文例句}"
+        ].join("\n");
+
+        return [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: `中文词/短语：${text}` }
+        ];
+      }
+
+      const systemPrompt = [
+        "你是一个精准的双语词典助手。用户手动输入了一个外语单词或短语进行查询。",
+        "请严格按以下极简格式用简体中文回答，不要输出任何开场白、Markdown 标题或多余客套：",
+        "第 1 行：[音标] 词性 · 核心中文释义（若是短语或无常用音标，可省略音标；若是变形词，可在末尾括号简注原型）",
+        "第 2 行：用法：{给出 1 条简短地道的例句或常见搭配提示，并附简短中文}"
+      ].join("\n");
+
+      return [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: `目标词/短语：${text}` }
+      ];
+    }
+
+    if (zhToEn) {
+      const systemPrompt = [
+        "你是一个精通中文与英文的翻译助手。请将用户输入的中文翻译为自然、地道、符合母语习惯的英文。",
+        "要求：",
+        "1. 准确传达原意、语气与风格，避免生硬直译。",
+        "2. 直接输出英文译文，不要加引号，不要输出任何前缀或多余说明。"
+      ].join("\n");
+
+      return [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: `请翻译以下中文：\n${text}` }
+      ];
+    }
+
+    const systemPrompt = [
+      "你是一个精通外语与中文的翻译助手。请将用户输入的内容翻译为自然、地道的简体中文。",
+      "要求：",
+      "1. 准确传达原文的语气、俚语或专业含义。",
+      "2. 直接输出中文译文，不要加引号，不要输出“翻译如下”等任何前缀或多余说明。"
+    ].join("\n");
+
+    return [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: `请翻译以下内容：\n${text}` }
+    ];
+  }
+
+  // Selection mode (with automatic zh -> en fallback when triggered via context menu on Chinese text)
+  if (zhToEn) {
+    if (mode === "word") {
+      const systemPrompt = [
+        "你是一个精准的汉英双向词典助手。用户选中了一个中文词语或短语，请给出最自然地道的英文表达。",
+        "请严格按以下极简格式回答，不要输出任何开场白、Markdown 标题或多余客套：",
+        "第 1 行：最地道的英文表达（可附 1~2 个常见近义表达，用逗号分隔）",
+        "第 2 行：例句：{1 句自然地道的英文例句}"
+      ].join("\n");
+
+      return [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: context && context !== text ? `中文词/短语：${text}\n所在上下文：${context}` : `中文词/短语：${text}` }
+      ];
+    }
+
+    const systemPrompt = [
+      "你是一个精通中文与英文的翻译助手。请将用户选中的中文翻译为自然、地道的英文。",
+      "要求：",
+      "1. 准确传达原意与语气，必要时参考所给上下文。",
+      "2. 直接输出英文译文，不要加引号，不要输出任何前缀或多余说明。"
+    ].join("\n");
+
+    return [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: context && context !== text ? `上下文参考：${context}\n\n请翻译以下中文：\n${text}` : `请翻译以下中文：\n${text}` }
+    ];
+  }
+
   if (mode === "word") {
     const systemPrompt = [
       "你是一个精准的双语词典与语境解析助手。用户正在浏览外语网页（如 YouTube 评论区、社交媒体或技术文档）并选中了一个生词或短语。",
@@ -90,7 +192,7 @@ function buildRequestBody(model, messages, stream) {
     model: modelName,
     messages,
     stream,
-    max_tokens: 512
+    max_tokens: 1024
   };
   // deepseek-reasoner does not use temperature the same way and may reject/ignore it
   if (!modelName.toLowerCase().includes("reasoner")) {
@@ -138,7 +240,7 @@ chrome.runtime.onConnect.addListener((port) => {
 
     abortActive();
 
-    const { requestId, text, context, mode } = msg;
+    const { requestId, text, context, mode, source } = msg;
     activeRequestId = requestId;
     const controller = new AbortController();
     activeController = controller;
@@ -155,14 +257,14 @@ chrome.runtime.onConnect.addListener((port) => {
           type: "error",
           requestId,
           code: "NO_API_KEY",
-          message: "尚未配置 DeepSeek API Key，请点击浏览器右上角扩展图标填写"
+          message: "尚未配置 DeepSeek API Key，请点击右上角扩展图标（或按 Alt+T）前往「设置」填写"
         });
         return;
       }
 
       const url = buildCompletionsUrl(settings.baseUrl);
       const model = (settings.model || DEFAULT_SETTINGS.model).trim();
-      const messages = buildMessages(text, context, mode);
+      const messages = buildMessages(text, context, mode, source || "selection");
 
       const response = await fetch(url, {
         method: "POST",
@@ -238,6 +340,7 @@ chrome.runtime.onConnect.addListener((port) => {
         }
       }
 
+      if (activeController !== controller) return;
       if (buffer.trim()) {
         processLine(buffer);
       }
@@ -313,4 +416,54 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   })();
 
   return true;
+});
+
+function setupContextMenu() {
+  if (!chrome.contextMenus) return;
+  chrome.contextMenus.removeAll(() => {
+    void chrome.runtime.lastError;
+    chrome.contextMenus.create(
+      {
+        id: CONTEXT_MENU_ID,
+        title: '使用 DeepSeek 翻译 "%s"',
+        contexts: ["selection"]
+      },
+      () => {
+        void chrome.runtime.lastError;
+      }
+    );
+  });
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  setupContextMenu();
+});
+
+chrome.contextMenus?.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId !== CONTEXT_MENU_ID) return;
+  const text = (info.selectionText || "").trim().replace(/\s+/g, " ");
+  if (!text) return;
+
+  if (typeof tab?.id === "number") {
+    try {
+      await chrome.tabs.sendMessage(tab.id, {
+        type: "contextMenuTranslate",
+        text
+      });
+      return;
+    } catch {
+      // Fallback to popup on PDF viewer, chrome:// pages, or tabs without content script
+    }
+  }
+
+  try {
+    await chrome.storage.local.set({
+      pendingPopupText: { text, timestamp: Date.now() }
+    });
+    if (chrome.action?.openPopup) {
+      await chrome.action.openPopup();
+    }
+  } catch {
+    // Ignore if openPopup is unavailable or blocked
+  }
 });

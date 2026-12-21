@@ -11,6 +11,7 @@
   };
 
   const MAX_TEXT_LENGTH = 1000;
+  const MAX_CONTEXT_MENU_LENGTH = 2000;
   const CONTEXT_WINDOW_CHARS = 160;
   const DEBOUNCE_MS = 150;
   const SCROLL_DISMISS_PX = 30;
@@ -25,7 +26,8 @@
   let cardEl = null;
   let cardWordEl = null;
   let cardStatusEl = null;
-  let cardCopyBtn = null;
+  let cardSpeakBtn = null;
+  let cardActionBtn = null;
   let cardBodyEl = null;
 
   let port = null;
@@ -33,7 +35,14 @@
   let activeRequestId = 0;
   let activeCacheKey = "";
   let activeRawResult = "";
+  let activeSourceText = "";
+  let activeMode = "word";
+  let activeZhToEn = false;
+  let lastTriggerPayload = null;
+  let lastContextMenuPos = { x: 0, y: 0, ts: 0 };
   let isStreaming = false;
+  let isSpeaking = false;
+  let actionMode = "hidden"; // "hidden" | "stop" | "copy"
 
   let debounceTimer = null;
   let pendingTrigger = null; // { text, context, mode, rect }
@@ -98,13 +107,7 @@
     return false;
   }
 
-  function shouldTranslateText(text) {
-    if (!text || text.length > MAX_TEXT_LENGTH) return false;
-
-    // Ignore pure whitespace, digits, punctuation, and symbols
-    if (/^[\d\s\p{P}\p{S}]+$/u.test(text)) return false;
-
-    // Skip text that is primarily Chinese (while preserving Japanese Kana & Korean Hangul)
+  function isChineseDominant(text) {
     const hasKana = /[\u3040-\u30ff]/.test(text);
     const hasHangul = /[\uac00-\ud7af]/.test(text);
     const cjkCount = (text.match(/[\u4e00-\u9fff]/g) || []).length;
@@ -112,15 +115,39 @@
     if (cjkCount > 0 && !hasKana && !hasHangul) {
       const foreignWords = (text.match(/[A-Za-z\u00C0-\u024F\u0400-\u04FF]+/g) || []).length;
       if (foreignWords === 0 || cjkCount >= foreignWords) {
-        return false;
+        return true;
       }
     }
+    return false;
+  }
+
+  function detectSpeechLang(text) {
+    if (/[\u3040-\u30ff]/.test(text)) return "ja-JP";
+    if (/[\uac00-\ud7af]/.test(text)) return "ko-KR";
+    if (isChineseDominant(text)) return "zh-CN";
+    return "en-US";
+  }
+
+  function shouldTranslateText(text) {
+    if (!text || text.length > MAX_TEXT_LENGTH) return false;
+
+    // Ignore pure whitespace, digits, punctuation, and symbols
+    if (/^[\d\s\p{P}\p{S}]+$/u.test(text)) return false;
+
+    // Skip text that is primarily Chinese (while preserving Japanese Kana & Korean Hangul)
+    if (isChineseDominant(text)) return false;
 
     return true;
   }
 
   function detectMode(text) {
-    if (text.length <= 45 && !/[.!?。！？\n]/.test(text)) {
+    if (/[.!?。！？\n]/.test(text)) {
+      return "sentence";
+    }
+    if (isChineseDominant(text)) {
+      return text.length <= 8 ? "word" : "sentence";
+    }
+    if (text.length <= 45) {
       const words = text.split(/\s+/).filter(Boolean);
       if (words.length <= 3) {
         return "word";
@@ -268,8 +295,8 @@
         position: fixed;
         pointer-events: auto;
         width: max-content;
-        min-width: 220px;
-        max-width: min(350px, calc(100vw - 24px));
+        min-width: 240px;
+        max-width: min(360px, calc(100vw - 24px));
         border-radius: 12px;
         background: rgba(255, 255, 255, 0.96);
         color: #18181b;
@@ -346,34 +373,91 @@
         color: #60a5fa;
         flex-shrink: 0;
       }
-      .ds-copy-btn {
+      .ds-actions {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        flex-shrink: 0;
+      }
+      .ds-btn {
         appearance: none;
         border: none;
         background: transparent;
         color: #71717a;
         font-size: 11.5px;
         font-family: inherit;
-        padding: 2px 7px;
+        padding: 2px 6px;
         border-radius: 6px;
         cursor: pointer;
         flex-shrink: 0;
         transition: background 0.12s ease, color 0.12s ease;
       }
-      .ds-copy-btn:hover {
+      .ds-btn:hover {
         background: rgba(0, 0, 0, 0.06);
         color: #18181b;
       }
       @media (prefers-color-scheme: dark) {
-        .ds-copy-btn {
+        .ds-btn {
           color: #a1a1aa;
         }
-        .ds-copy-btn:hover {
+        .ds-btn:hover {
           background: rgba(255, 255, 255, 0.1);
           color: #f4f4f5;
         }
       }
-      .ds-copy-btn.ds-copied {
+      .ds-btn.ds-copied {
         color: #10b981;
+      }
+      .ds-btn.ds-speaking {
+        color: #4d6bfe;
+        background: rgba(77, 107, 254, 0.1);
+      }
+      .ds-btn.ds-stop {
+        color: #ef4444;
+      }
+      .ds-btn.ds-stop:hover {
+        background: rgba(239, 68, 68, 0.1);
+        color: #dc2626;
+      }
+      @media (prefers-color-scheme: dark) {
+        .ds-btn.ds-speaking {
+          color: #7088ff;
+          background: rgba(91, 119, 255, 0.18);
+        }
+        .ds-btn.ds-stop {
+          color: #f87171;
+        }
+        .ds-btn.ds-stop:hover {
+          background: rgba(248, 113, 113, 0.16);
+          color: #fca5a5;
+        }
+      }
+      .ds-retry-btn {
+        appearance: none;
+        margin-top: 8px;
+        border: 1px solid rgba(77, 107, 254, 0.35);
+        background: rgba(77, 107, 254, 0.08);
+        color: #4d6bfe;
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 500;
+        padding: 3px 10px;
+        border-radius: 6px;
+        cursor: pointer;
+        transition: background 0.12s ease;
+      }
+      .ds-retry-btn:hover {
+        background: rgba(77, 107, 254, 0.16);
+      }
+      @media (prefers-color-scheme: dark) {
+        .ds-retry-btn {
+          border-color: rgba(112, 136, 255, 0.4);
+          background: rgba(91, 119, 255, 0.15);
+          color: #93c5fd;
+        }
+        .ds-retry-btn:hover {
+          background: rgba(91, 119, 255, 0.25);
+        }
       }
       .ds-body {
         padding: 9px 12px 11px;
@@ -438,12 +522,22 @@
 
     titleWrap.append(dotEl, cardWordEl, cardStatusEl);
 
-    cardCopyBtn = document.createElement("button");
-    cardCopyBtn.type = "button";
-    cardCopyBtn.className = "ds-copy-btn";
-    cardCopyBtn.textContent = "复制";
+    const actionsWrap = document.createElement("div");
+    actionsWrap.className = "ds-actions";
 
-    headerEl.append(titleWrap, cardCopyBtn);
+    cardSpeakBtn = document.createElement("button");
+    cardSpeakBtn.type = "button";
+    cardSpeakBtn.className = "ds-btn ds-hidden";
+    cardSpeakBtn.textContent = "朗读";
+    cardSpeakBtn.title = "朗读发音";
+
+    cardActionBtn = document.createElement("button");
+    cardActionBtn.type = "button";
+    cardActionBtn.className = "ds-btn ds-hidden";
+    cardActionBtn.textContent = "复制";
+
+    actionsWrap.append(cardSpeakBtn, cardActionBtn);
+    headerEl.append(titleWrap, actionsWrap);
 
     cardBodyEl = document.createElement("div");
     cardBodyEl.className = "ds-body";
@@ -463,9 +557,18 @@
       }
     });
 
-    cardCopyBtn.addEventListener("click", async (e) => {
+    cardSpeakBtn.addEventListener("click", (e) => {
       e.stopPropagation();
-      if (!activeRawResult) return;
+      toggleSpeak();
+    });
+
+    cardActionBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (actionMode === "stop") {
+        stopStreamingKeepPartial();
+        return;
+      }
+      if (actionMode !== "copy" || !activeRawResult) return;
       try {
         await navigator.clipboard.writeText(activeRawResult);
       } catch {
@@ -478,12 +581,14 @@
         document.execCommand("copy");
         ta.remove();
       }
-      cardCopyBtn.textContent = "已复制 ✓";
-      cardCopyBtn.classList.add("ds-copied");
+      cardActionBtn.textContent = "已复制 ✓";
+      cardActionBtn.classList.add("ds-copied");
       clearTimeout(copyResetTimer);
       copyResetTimer = setTimeout(() => {
-        cardCopyBtn.textContent = "复制";
-        cardCopyBtn.classList.remove("ds-copied");
+        if (actionMode === "copy") {
+          cardActionBtn.textContent = "复制";
+          cardActionBtn.classList.remove("ds-copied");
+        }
       }, 1500);
     });
   }
@@ -554,7 +659,124 @@
     pendingTrigger = null;
   }
 
+  function setActionMode(mode) {
+    actionMode = mode;
+    if (!cardActionBtn) return;
+    clearTimeout(copyResetTimer);
+    cardActionBtn.classList.remove("ds-copied", "ds-stop");
+    if (mode === "hidden") {
+      cardActionBtn.classList.add("ds-hidden");
+      return;
+    }
+    cardActionBtn.classList.remove("ds-hidden");
+    if (mode === "stop") {
+      cardActionBtn.textContent = "停止";
+      cardActionBtn.title = "停止生成";
+      cardActionBtn.classList.add("ds-stop");
+    } else {
+      cardActionBtn.textContent = "复制";
+      cardActionBtn.title = "复制译文";
+    }
+  }
+
+  function updateSpeakVisibility(visible) {
+    if (!cardSpeakBtn) return;
+    const supported = "speechSynthesis" in window;
+    cardSpeakBtn.classList.toggle("ds-hidden", !(supported && visible));
+  }
+
+  function stopSpeaking() {
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    isSpeaking = false;
+    if (cardSpeakBtn) {
+      cardSpeakBtn.textContent = "朗读";
+      cardSpeakBtn.classList.remove("ds-speaking");
+    }
+  }
+
+  function toggleSpeak() {
+    if (!("speechSynthesis" in window)) return;
+    if (isSpeaking) {
+      stopSpeaking();
+      return;
+    }
+
+    let speakText = "";
+    let speakLang = "en-US";
+    if (activeZhToEn) {
+      if (!activeRawResult) return;
+      if (activeMode === "word") {
+        speakText = activeRawResult.split(/\r?\n/)[0].replace(/（.*?）|\(.*?\)/g, "").trim();
+      } else {
+        speakText = activeRawResult.trim();
+      }
+      speakLang = "en-US";
+    } else {
+      speakText = activeSourceText.trim();
+      speakLang = detectSpeechLang(speakText);
+    }
+
+    if (!speakText) return;
+
+    stopSpeaking();
+    const utterance = new SpeechSynthesisUtterance(speakText);
+    utterance.lang = speakLang;
+    utterance.rate = 0.95;
+
+    isSpeaking = true;
+    cardSpeakBtn.textContent = "停止";
+    cardSpeakBtn.classList.add("ds-speaking");
+
+    utterance.onend = () => {
+      isSpeaking = false;
+      if (cardSpeakBtn) {
+        cardSpeakBtn.textContent = "朗读";
+        cardSpeakBtn.classList.remove("ds-speaking");
+      }
+    };
+    utterance.onerror = () => {
+      isSpeaking = false;
+      if (cardSpeakBtn) {
+        cardSpeakBtn.textContent = "朗读";
+        cardSpeakBtn.classList.remove("ds-speaking");
+      }
+    };
+
+    window.speechSynthesis.speak(utterance);
+  }
+
+  function renderError(message) {
+    cardBodyEl.className = "ds-body ds-error";
+    cardBodyEl.textContent = "";
+
+    const msgEl = document.createElement("div");
+    msgEl.textContent = message || "翻译失败，请稍后重试";
+    cardBodyEl.appendChild(msgEl);
+
+    if (lastTriggerPayload) {
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "ds-retry-btn";
+      retryBtn.textContent = "重试";
+      retryBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        startTranslation(lastTriggerPayload);
+      });
+      cardBodyEl.appendChild(retryBtn);
+    }
+  }
+
+  function stopStreamingKeepPartial() {
+    abortCurrentRequest();
+    setStreamingVisual(false, "已停止");
+    setActionMode(activeRawResult ? "copy" : "hidden");
+    updateSpeakVisibility(Boolean(activeSourceText && (!activeZhToEn || activeRawResult)));
+  }
+
   function hideCard() {
+    stopSpeaking();
     if (cardEl) {
       cardEl.classList.add("ds-hidden");
     }
@@ -623,12 +845,14 @@
         setStreamingVisual(true, "");
         activeRawResult += msg.content;
         cardBodyEl.textContent = activeRawResult;
-        cardCopyBtn.style.visibility = "visible";
+        setActionMode("stop");
         return;
       }
 
       if (msg.type === "done") {
         setStreamingVisual(false);
+        setActionMode(activeRawResult ? "copy" : "hidden");
+        updateSpeakVisibility(Boolean(activeSourceText && (!activeZhToEn || activeRawResult)));
         if (activeRawResult && activeCacheKey) {
           saveToCache(activeCacheKey, activeRawResult);
         }
@@ -638,9 +862,9 @@
       if (msg.type === "error") {
         setStreamingVisual(false);
         activeRawResult = "";
-        cardCopyBtn.style.visibility = "hidden";
-        cardBodyEl.className = "ds-body ds-error";
-        cardBodyEl.textContent = msg.message || "翻译失败，请稍后重试";
+        setActionMode("hidden");
+        updateSpeakVisibility(Boolean(!activeZhToEn && activeSourceText));
+        renderError(msg.message || "翻译失败，请稍后重试");
       }
     });
     return port;
@@ -657,18 +881,21 @@
     }
   }
 
-  function startTranslation({ text, context, mode, rect }) {
+  function startTranslation({ text, context, mode, source = "selection", rect }) {
     ensureShadowUI();
+    stopSpeaking();
     abortCurrentRequest();
 
     const reqId = ++requestSeq;
     activeRequestId = reqId;
     activeRawResult = "";
+    activeSourceText = text;
+    activeMode = mode;
+    activeZhToEn = isChineseDominant(text);
+    lastTriggerPayload = { text, context, mode, source, rect };
     cardWordEl.textContent = text;
-    cardCopyBtn.textContent = "复制";
-    cardCopyBtn.classList.remove("ds-copied");
 
-    const cacheKey = `${settings.model}::${mode}::${text}::${context}`;
+    const cacheKey = `${settings.model}::${source}::${mode}::${text}::${context}`;
     activeCacheKey = cacheKey;
 
     if (lruCache.has(cacheKey)) {
@@ -680,7 +907,8 @@
       activeRawResult = cached;
       cardBodyEl.className = "ds-body";
       cardBodyEl.textContent = cached;
-      cardCopyBtn.style.visibility = "visible";
+      setActionMode("copy");
+      updateSpeakVisibility(true);
       setStreamingVisual(false);
       positionCard(rect);
       return;
@@ -688,7 +916,8 @@
 
     cardBodyEl.className = "ds-body ds-loading";
     cardBodyEl.textContent = "正在思考并翻译...";
-    cardCopyBtn.style.visibility = "hidden";
+    setActionMode("stop");
+    updateSpeakVisibility(!activeZhToEn);
     setStreamingVisual(true);
     positionCard(rect);
 
@@ -699,14 +928,57 @@
         requestId: reqId,
         text,
         context,
-        mode
+        mode,
+        source
       });
     } catch {
       setStreamingVisual(false);
-      cardBodyEl.className = "ds-body ds-error";
-      cardBodyEl.textContent = "扩展上下文已更新，请刷新页面后重试";
+      setActionMode("hidden");
+      renderError("扩展上下文已更新，请刷新页面后重试");
     }
   }
+
+  document.addEventListener("contextmenu", (e) => {
+    lastContextMenuPos = { x: e.clientX, y: e.clientY, ts: Date.now() };
+  }, true);
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg?.type !== "contextMenuTranslate") return;
+    const text = (msg.text || "").trim().replace(/\s+/g, " ");
+    if (!text || text.length > MAX_CONTEXT_MENU_LENGTH) return;
+
+    const mode = detectMode(text);
+    const source = isChineseDominant(text) ? "manual" : "selection";
+    let context = "";
+    let rect = null;
+
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+      const range = sel.getRangeAt(0);
+      const r = range.getBoundingClientRect();
+      if (r && (r.width > 0 || r.height > 0)) {
+        rect = r;
+        if (source === "selection") {
+          context = extractContext(range, text);
+        }
+      }
+    }
+
+    if (!rect) {
+      const recentClick = Date.now() - lastContextMenuPos.ts < 5000;
+      const x = recentClick ? lastContextMenuPos.x : Math.round(window.innerWidth / 2 - 140);
+      const y = recentClick ? lastContextMenuPos.y : Math.max(80, Math.round(window.innerHeight * 0.25));
+      rect = { left: x, right: x, top: y - 16, bottom: y, width: 0, height: 16 };
+    }
+
+    hideIcon();
+    startTranslation({ text, context, mode, source, rect });
+  });
+
+  window.addEventListener("pagehide", () => {
+    stopSpeaking();
+    abortCurrentRequest();
+  });
 
   document.addEventListener("mousedown", (e) => {
     if (e.button !== 0) return;
@@ -745,7 +1017,7 @@
       const mode = detectMode(text);
       const context = extractContext(range, text);
 
-      const triggerPayload = { text, context, mode, rect };
+      const triggerPayload = { text, context, mode, source: "selection", rect };
 
       if (settings.triggerMode === "icon") {
         pendingTrigger = triggerPayload;
